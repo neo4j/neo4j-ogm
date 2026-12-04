@@ -2,6 +2,23 @@
 
 == 5.1
 
+=== 5.2.0
+
+Driver update to 6.4 warrants the minor bump. No changes on our surface.
+
+* [dependencies] Bump org.neo4j:neo4j-cypher-dsl to 2025.4.0.
+* [dependencies] Bump org.neo4j.driver:neo4j-java-driver from 6.3.0 to 6.4.0
+* [dependencies] Bump org.codehaus.mojo:build-helper-maven-plugin (#1529)
+* [dependencies] Bump org.apache.maven:apache-maven from 3.10.0 to 3.10.2 (#1530)
+* [dependencies] Bump net.bytebuddy:byte-buddy from 1.18.16 to 1.18.17 (#1531)
+* [dependencies] Bump org.apache.commons:commons-lang3 from 3.21.0 to 3.22.0 (#1532)
+* [dependencies] Bump org.jreleaser:jreleaser-maven-plugin (#1533)
+* [dependencies] Bump ch.qos.logback:logback-classic from 1.6.6 to 1.6.8 (#1535)
+* [dependencies] Bump com.puppycrawl.tools:checkstyle from 14.3.0 to 14.4.0 (#1536)
+* [dependencies] Bump org.neo4j:neo4j-cypher-dsl-bom (#1537)
+* [dependencies] Bump io.mockk:mockk-jvm from 1.14.11 to 1.14.12 (#1538)
+
+
 === 5.1.1
 
 We cannot make ClassGraph 5.x to work on GraalVM with Neo4j-OGM and need to rollback. Sorry about the hassel.
@@ -21,6 +38,7 @@ We cannot make ClassGraph 5.x to work on GraalVM with Neo4j-OGM and need to roll
 * [dependencies] Bump net.bytebuddy:byte-buddy from 1.18.14 to 1.18.16 (#1527)
 
 We are testing now by default against Neo4j 2026.10.
+
 
 == 5.0
 

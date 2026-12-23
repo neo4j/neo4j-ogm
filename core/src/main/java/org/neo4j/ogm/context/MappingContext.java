@@ -262,7 +262,21 @@ public class MappingContext {
      * @return true if the entity was changed, false otherwise.
      */
     public boolean isDirty(Object entity) {
-        return optionalNativeId(entity).map(graphId -> !identityMap.remembered(entity, graphId)).orElse(true);
+        return optionalNativeId(entity)
+            .map(graphId -> isKnownAsUnrelatedNode(entity, graphId) || !identityMap.remembered(entity, graphId))
+            .orElse(true);
+    }
+
+    /**
+     * The hashes used for dirty checking don't include the type of an entity. If the database reused the id of a deleted
+     * node, the hash belongs to a different entity and must not be used.
+     */
+    private boolean isKnownAsUnrelatedNode(Object entity, Long graphId) {
+        if (metaData.isRelationshipEntity(entity.getClass().getName())) {
+            return false;
+        }
+        Object knownEntity = nodeEntityRegister.get(graphId);
+        return knownEntity != null && !EntityUtils.areRelated(knownEntity.getClass(), entity.getClass());
     }
 
     public boolean containsRelationship(MappedRelationship relationship) {

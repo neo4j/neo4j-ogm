@@ -56,7 +56,7 @@ public class DeletedRelationshipEntityStatementBuilder implements CypherStatemen
         if (deletedEdges != null && deletedEdges.size() > 0) {
             Edge firstEdge = deletedEdges.iterator().next();
 
-            queryBuilder.append("UNWIND $rows AS row MATCH ()-[r]->() WHERE ID(r) = row.relId ");
+            queryBuilder.append("UNWIND $rows AS row " + RelationshipIdentity.MATCH);
 
             if (firstEdge.hasVersionProperty()) {
                 queryBuilder.append(OptimisticLockingUtils.getFragmentForExistingNodesAndRelationships(firstEdge, "r"));
@@ -65,8 +65,7 @@ public class DeletedRelationshipEntityStatementBuilder implements CypherStatemen
 
             List<Map> rows = new ArrayList<>();
             for (Edge edge : deletedEdges) {
-                Map<String, Object> rowMap = new HashMap<>();
-                rowMap.put("relId", edge.getId());
+                Map<String, Object> rowMap = RelationshipIdentity.toRow(edge);
                 if (edge.hasVersionProperty()) {
                     Property version = edge.getVersion();
                     rowMap.put((String) version.getKey(), version.getValue());

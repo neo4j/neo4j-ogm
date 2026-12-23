@@ -78,6 +78,18 @@ public class EntityUtils {
     }
 
     /**
+     * Two types are related if one of them is the same as or a super type of the other. Only entities of related types can
+     * represent the same node.
+     *
+     * @param type1 a type
+     * @param type2 another type
+     * @return true if both types are in the same branch of a type hierarchy
+     */
+    public static boolean areRelated(Class<?> type1, Class<?> type2) {
+        return type1.isAssignableFrom(type2) || type2.isAssignableFrom(type1);
+    }
+
+    /**
      * Returns the full set of labels, both static and dynamic, if any, to apply to a node.
      *
      * @param entity   entity to get the labels for
@@ -85,7 +97,17 @@ public class EntityUtils {
      * @return collection of labels
      */
     public static Collection<String> labels(Object entity, MetaData metaData) {
-        ClassInfo classInfo = metaData.classInfo(entity);
+        return labels(entity, metaData.classInfo(entity));
+    }
+
+    /**
+     * Same as {@link #labels(Object, MetaData)}, but for an already known class info.
+     *
+     * @param entity    entity to get the labels for
+     * @param classInfo the class info of the entity
+     * @return collection of labels
+     */
+    public static Collection<String> labels(Object entity, ClassInfo classInfo) {
         Collection<String> labels = new ArrayList<>(classInfo.staticLabels());
         FieldInfo labelFieldInfo = classInfo.labelFieldOrNull();
         if (labelFieldInfo != null) {

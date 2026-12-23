@@ -73,6 +73,12 @@ public class DefaultNodeBuilder extends AbstractPropertyContainerBuilder<NodeBui
     }
 
     @Override
+    public NodeBuilder setTypeLabel(String typeLabel) {
+        super.targetContainer.setTypeLabel(typeLabel);
+        return this;
+    }
+
+    @Override
     public Node node() {
         return super.targetContainer;
     }

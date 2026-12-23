@@ -19,9 +19,12 @@
 package org.neo4j.ogm.session.request;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import org.neo4j.ogm.annotation.RelationshipEntity;
 import org.neo4j.ogm.context.MappedRelationship;
@@ -29,6 +32,7 @@ import org.neo4j.ogm.context.MappingContext;
 import org.neo4j.ogm.context.TransientRelationship;
 import org.neo4j.ogm.cypher.compiler.CompileContext;
 import org.neo4j.ogm.cypher.compiler.Compiler;
+import org.neo4j.ogm.exception.StaleEntityException;
 import org.neo4j.ogm.metadata.ClassInfo;
 import org.neo4j.ogm.model.RowModel;
 import org.neo4j.ogm.request.Statement;
@@ -50,6 +54,18 @@ import org.slf4j.LoggerFactory;
 public class RequestExecutor {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(RequestExecutor.class);
+
+    private static final String STALE_NODES = "Could not update the following nodes, they have been deleted or their ids "
+        + "are in use by different nodes: %s. "
+        + "Please reload the corresponding entities or remove them from the object graph.";
+
+    private static final String STALE_RELATIONSHIPS = "Could not update the following relationships, they have been deleted "
+        + "or their ids are in use by different relationships: %s. "
+        + "Please reload the corresponding entities or remove them from the object graph.";
+
+    private static final String MISSING_START_OR_END_NODES = "Could not create the following relationships, at least one "
+        + "of their nodes has been deleted: %s. "
+        + "Please reload the corresponding entities or remove them from the object graph.";
 
     private Neo4jSession session;
 
@@ -79,26 +95,25 @@ public class RequestExecutor {
 
         session.doInTransaction(() -> {
 
-            //If there are statements that depend on new nodes i.e. relationships created between new nodes,
-            //we must create the new nodes first, and then use their node IDs when creating relationships between them
-            if (compiler.hasStatementsDependentOnNewNodes()) {
-                // execute the statements to create new nodes. The ids will be returned
-                // and will be used in subsequent statements that refer to these new nodes.
-                executeStatements(context, entityReferenceMappings, relReferenceMappings,
-                    compiler.createNodesStatements());
+            // Everything existing must be updated before anything new is created: The database might assign the id of
+            // something that has been deleted in the meantime to a new node or relationship, which would hide the fact
+            // that the entity is stale.
+            executeAndVerify(context, entityReferenceMappings, relReferenceMappings,
+                compiler.updateNodesStatements(), "nodeId", STALE_NODES);
+            executeAndVerify(context, entityReferenceMappings, relReferenceMappings,
+                compiler.updateRelationshipStatements(), "relId", STALE_RELATIONSHIPS);
 
-                List<Statement> statements = new ArrayList<>();
-                statements.addAll(compiler.createRelationshipsStatements());
-                statements.addAll(compiler.updateNodesStatements());
-                statements.addAll(compiler.updateRelationshipStatements());
-                statements.addAll(compiler.deleteRelationshipStatements());
-                statements.addAll(compiler.deleteRelationshipEntityStatements());
+            // The ids of the new nodes will be returned and will be used in subsequent statements
+            // that refer to these new nodes, i.e. relationships created between new nodes.
+            executeStatements(context, entityReferenceMappings, relReferenceMappings,
+                compiler.createNodesStatements());
+            executeAndVerify(context, entityReferenceMappings, relReferenceMappings,
+                compiler.createRelationshipsStatements(), "relRef", MISSING_START_OR_END_NODES);
 
-                executeStatements(context, entityReferenceMappings, relReferenceMappings, statements);
-            } else { // only update / delete statements
-                List<Statement> statements = compiler.getAllStatements();
-                executeStatements(context, entityReferenceMappings, relReferenceMappings, statements);
-            }
+            List<Statement> statements = new ArrayList<>();
+            statements.addAll(compiler.deleteRelationshipStatements());
+            statements.addAll(compiler.deleteRelationshipEntityStatements());
+            executeStatements(context, entityReferenceMappings, relReferenceMappings, statements);
 
         }, forceTx, Transaction.Type.READ_WRITE);
 
@@ -106,6 +121,50 @@ public class RequestExecutor {
         updateNodeEntities(context, entityReferenceMappings);
         updateRelationshipEntities(context, relReferenceMappings);
         updateRelationships(context, relReferenceMappings);
+    }
+
+    /**
+     * Executes the statements and verifies that each row sent to the database has been processed.
+     *
+     * @param referenceKey The key under which the reference is stored in each row
+     * @param message      The format of the message in case some rows have not been processed
+     * @throws StaleEntityException if a node or relationship was not found
+     */
+    private void executeAndVerify(CompileContext context, List<ReferenceMapping> entityReferenceMappings,
+        List<ReferenceMapping> relReferenceMappings, List<Statement> statements, String referenceKey, String message) {
+
+        // The same id might be used by different statements, so each one must be verified on its own.
+        for (Statement statement : statements) {
+            List<ReferenceMapping> newEntityMappings = new ArrayList<>();
+            List<ReferenceMapping> newRelMappings = new ArrayList<>();
+            executeStatements(context, newEntityMappings, newRelMappings, List.of(statement));
+
+            Map<Object, Map<?, ?>> missingRows = new LinkedHashMap<>();
+            for (Map<?, ?> row : (List<Map<?, ?>>) statement.getParameters().getOrDefault("rows", List.of())) {
+                missingRows.put(row.get(referenceKey), row);
+            }
+            newEntityMappings.forEach(mapping -> missingRows.remove(mapping.ref));
+            newRelMappings.forEach(mapping -> missingRows.remove(mapping.ref));
+            if (!missingRows.isEmpty()) {
+                throw new StaleEntityException(String.format(message, describe(missingRows.values())));
+            }
+
+            entityReferenceMappings.addAll(newEntityMappings);
+            relReferenceMappings.addAll(newRelMappings);
+        }
+    }
+
+    private static String describe(Collection<Map<?, ?>> rows) {
+
+        int limit = 10;
+        String description = rows.stream().limit(limit).map(row -> {
+            if (row.containsKey("nodeLabel")) {
+                return row.get("nodeLabel") + " with id " + row.get("nodeId");
+            }
+            String nodes = "between nodes " + row.get("startNodeId") + " and " + row.get("endNodeId");
+            return row.containsKey("relId") ? row.get("relType") + " with id " + row.get("relId") + " " + nodes : nodes;
+        }).collect(Collectors.joining(", "));
+        return rows.size() > limit ? description + " and " + (rows.size() - limit) + " more" : description;
     }
 
     private void executeStatements(CompileContext context, List<ReferenceMapping> entityReferenceMappings,

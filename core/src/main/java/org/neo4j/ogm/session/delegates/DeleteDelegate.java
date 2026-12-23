@@ -22,11 +22,14 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
+import org.neo4j.ogm.context.MappedRelationship;
 import org.neo4j.ogm.context.MappingContext;
 import org.neo4j.ogm.cypher.Filter;
 import org.neo4j.ogm.cypher.query.CypherQuery;
@@ -45,12 +48,17 @@ import org.neo4j.ogm.session.request.strategy.DeleteStatements;
 import org.neo4j.ogm.session.request.strategy.impl.NodeDeleteStatements;
 import org.neo4j.ogm.session.request.strategy.impl.RelationshipDeleteStatements;
 import org.neo4j.ogm.transaction.Transaction;
+import org.neo4j.ogm.utils.EntityUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * @author Vince Bickers
  * @author Michael J. Simons
  */
 public class DeleteDelegate extends SessionDelegate {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DeleteDelegate.class);
 
     public DeleteDelegate(Neo4jSession session) {
         super(session);
@@ -180,6 +188,9 @@ public class DeleteDelegate extends SessionDelegate {
             }
         }
 
+        // Must be computed upfront, as deleting an entity removes related information from the context
+        Map<Long, MappedRelationship> knownRelationships = getKnownRelationships(objects);
+
         for (Object object : objects) {
 
             MetaData metaData = session.metaData();
@@ -205,7 +216,7 @@ public class DeleteDelegate extends SessionDelegate {
                             .orElse(-1L);
                     });
                 if (id >= 0) {
-                    Statement request = getDeleteStatement(object, id, classInfo);
+                    Statement request = getDeleteStatement(object, id, classInfo, knownRelationships.get(id));
                     if (session.eventsEnabled() && !notified.contains(object)) {
                         session.notifyListeners(new PersistenceEvent(object, Event.TYPE.PRE_DELETE));
                         notified.add(object);
@@ -214,12 +225,23 @@ public class DeleteDelegate extends SessionDelegate {
                     session.doInTransaction(() -> {
                         try (Response<RowModel> response = session.requestHandler().execute(query)) {
 
+                            List<RowModel> rowModels = response.toList();
                             if (request.optimisticLockingConfig().isPresent()) {
-                                List<RowModel> rowModels = response.toList();
                                 session.optimisticLockingChecker().checkResultsCount(rowModels, request);
+                            } else if (rowModels.isEmpty()) {
+                                session.warn(String.format("Instance of %s with id %d has not been deleted. "
+                                    + "It does not exist anymore or its id is in use by something else.",
+                                    object.getClass(), id));
                             }
 
-                            if (metaData.isRelationshipEntity(classInfo.name())) {
+                            boolean isRelationshipEntity = metaData.isRelationshipEntity(classInfo.name());
+                            Object knownEntity = isRelationshipEntity ?
+                                mappingContext.getRelationshipEntity(id) :
+                                mappingContext.getNodeEntity(id);
+                            if (knownEntity != null
+                                && !EntityUtils.areRelated(knownEntity.getClass(), object.getClass())) {
+                                LOGGER.debug("Id {} is in use by an unrelated entity, which will be kept", id);
+                            } else if (isRelationshipEntity) {
                                 session.detachRelationshipEntity(id);
                             } else {
                                 session.detachNodeEntity(id);
@@ -252,16 +274,41 @@ public class DeleteDelegate extends SessionDelegate {
         return new NodeDeleteStatements();
     }
 
-    private Statement getDeleteStatement(Object object, Long identity, ClassInfo classInfo) {
-        DeleteStatements deleteStatements = getDeleteStatementsBasedOnType(object.getClass());
+    private Map<Long, MappedRelationship> getKnownRelationships(List<?> objects) {
 
-        Statement request;
-        if (classInfo.hasVersionField()) {
-            request = deleteStatements.delete(identity, object, classInfo);
-        } else {
-            request = deleteStatements.delete(identity);
+        if (objects.stream().map(session.metaData()::classInfo).noneMatch(c -> c != null && c.isRelationshipEntity())) {
+            return Collections.emptyMap();
         }
-        return request;
+
+        Map<Long, MappedRelationship> knownRelationships = new HashMap<>();
+        for (MappedRelationship relationship : session.context().getRelationships()) {
+            if (relationship.getRelationshipId() != null) {
+                knownRelationships.put(relationship.getRelationshipId(), relationship);
+            }
+        }
+        return knownRelationships;
+    }
+
+    private Long getNativeIdOrNull(Object node) {
+        return Optional.ofNullable(node).flatMap(session.context()::optionalNativeId).filter(id -> id >= 0).orElse(null);
+    }
+
+    private Statement getDeleteStatement(Object object, Long identity, ClassInfo classInfo,
+        MappedRelationship knownRelationship) {
+
+        if (!classInfo.isRelationshipEntity()) {
+            return new NodeDeleteStatements().delete(identity, object, classInfo);
+        }
+
+        RelationshipDeleteStatements deleteStatements = new RelationshipDeleteStatements();
+        if (knownRelationship != null) {
+            // The nodes of the entity might have been changed since it has been loaded
+            return deleteStatements.delete(identity, object, classInfo, knownRelationship.getRelationshipType(),
+                knownRelationship.getStartNodeId(), knownRelationship.getEndNodeId());
+        }
+        return deleteStatements.delete(identity, object, classInfo, classInfo.neo4jName(),
+            getNativeIdOrNull(classInfo.getStartNodeReader().read(object)),
+            getNativeIdOrNull(classInfo.getEndNodeReader().read(object)));
     }
 
     /**

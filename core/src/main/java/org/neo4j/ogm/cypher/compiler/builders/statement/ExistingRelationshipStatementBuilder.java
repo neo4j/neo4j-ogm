@@ -59,7 +59,7 @@ public class ExistingRelationshipStatementBuilder implements CypherStatementBuil
 
         Edge firstEdge = edges.iterator().next();
         if (edges.size() > 0) {
-            queryBuilder.append("UNWIND $rows AS row MATCH ()-[r]->() WHERE ID(r) = row.relId ");
+            queryBuilder.append("UNWIND $rows AS row " + RelationshipIdentity.MATCH);
 
             if (firstEdge.hasVersionProperty()) {
                 queryBuilder.append(OptimisticLockingUtils.getFragmentForExistingNodesAndRelationships(firstEdge, "r", dirtyEdges ? 1 : 0));
@@ -71,8 +71,7 @@ public class ExistingRelationshipStatementBuilder implements CypherStatementBuil
             queryBuilder.append("RETURN ID(r) as ref, ID(r) as id, $type as type");
             List<Map> rows = new ArrayList<>();
             for (Edge edge : edges) {
-                Map<String, Object> rowMap = new HashMap<>();
-                rowMap.put("relId", edge.getId());
+                Map<String, Object> rowMap = RelationshipIdentity.toRow(edge);
                 Map<String, Object> props = new HashMap<>();
                 for (Property property : edge.getPropertyList()) {
                     if (!property.equals(edge.getVersion())) {

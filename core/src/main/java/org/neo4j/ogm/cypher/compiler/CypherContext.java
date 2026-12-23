@@ -25,6 +25,7 @@ import java.util.function.Function;
 
 import org.neo4j.ogm.compiler.SrcTargetKey;
 import org.neo4j.ogm.context.Mappable;
+import org.neo4j.ogm.utils.EntityUtils;
 
 /**
  * Maintains contextual information throughout the process of compiling Cypher statements to persist a graph of objects.
@@ -39,9 +40,14 @@ public class CypherContext implements CompileContext {
 
     /**
      * Stores the the builder and the horizon of visited objects. The key is either the native graph id of the entity
-     * if the id is available (that is not null and greater 0L) or otherwise the entity itself.
+     * if the id is available (that is not null and greater 0L) or otherwise the entity itself. The latter is also used
+     * if the native id is already in use by an unrelated entity, so that both of them will be checked against the database.
      */
     private final Map<Object, NodeBuilderHorizonPair> visitedObjects = new IdentityHashMap<>();
+    /**
+     * The type of the first entity visited for a given native id.
+     */
+    private final Map<Long, Class<?>> typesByNativeId = new HashMap<>();
     private final Set<Long> visitedRelationshipEntities = new HashSet<>();
 
     private final Map<Long, Object> createdObjectsWithId = new HashMap<>();
@@ -64,7 +70,12 @@ public class CypherContext implements CompileContext {
 
     private Object getIdentity(Object entity) {
         Long nativeId = this.nativeIdProvider.apply(entity);
-        return (nativeId == null || nativeId < 0) ? entity : nativeId;
+        return (nativeId == null || nativeId < 0 || isUsedByUnrelatedType(nativeId, entity)) ? entity : nativeId;
+    }
+
+    private boolean isUsedByUnrelatedType(Long nativeId, Object entity) {
+        Class<?> knownType = typesByNativeId.get(nativeId);
+        return knownType != null && !EntityUtils.areRelated(knownType, entity.getClass());
     }
 
     public boolean visited(Object entity, int horizon) {
@@ -75,6 +86,10 @@ public class CypherContext implements CompileContext {
     @Override
     public void visit(Object entity, NodeBuilder nodeBuilder, int horizon) {
         this.visitedObjects.put(getIdentity(entity), new NodeBuilderHorizonPair(nodeBuilder, horizon));
+        Long nativeId = this.nativeIdProvider.apply(entity);
+        if (nativeId != null && nativeId >= 0) {
+            this.typesByNativeId.putIfAbsent(nativeId, entity.getClass());
+        }
     }
 
     public void registerRelationship(Mappable mappedRelationship) {

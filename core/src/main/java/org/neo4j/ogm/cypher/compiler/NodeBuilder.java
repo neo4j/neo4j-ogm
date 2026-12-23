@@ -38,6 +38,12 @@ public interface NodeBuilder extends PropertyContainerBuilder<NodeBuilder> {
 
     Node node();
 
+    /**
+     * @param typeLabel The label identifying the concrete type of the entity represented by this node
+     * @return This builder
+     */
+    NodeBuilder setTypeLabel(String typeLabel);
+
     NodeBuilder setPrimaryIndex(String primaryIndexField);
 
     NodeBuilder setPreviousDynamicLabels(Set<String> previousDynamicLabels);

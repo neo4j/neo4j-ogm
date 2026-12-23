@@ -2,6 +2,19 @@
 
 == 5.1
 
+=== 5.2.1 (Unreleased)
+
+This release includes some noteworthy changes:
+
+* `Session.save` throws a `StaleEntityException` if the object graph contains entities whose nodes or relationships have
+  been deleted, or if a new relationship refers to a deleted node. Both have been silently ignored before. Reload such
+  entities or remove them from the graph.
+* Changing the start or end node of a relationship entity after  the session has been cleared is no longer silently
+  ignored, but fails with the same exception.
+* `Session.delete` no longer deletes unrelated nodes or relationships that got the id of a stale entity. It logs a
+  warning if nothing has been deleted.
+
+
 === 5.2.0
 
 Driver update to 6.4 warrants the minor bump. No changes on our surface.

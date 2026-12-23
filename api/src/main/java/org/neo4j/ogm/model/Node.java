@@ -56,6 +56,13 @@ public interface Node extends PropertyContainer {
     Set<String> getPreviousDynamicLabels();
 
     /**
+     * @return The label identifying the concrete type of the entity represented by this node or null if it is not known
+     */
+    default String getTypeLabel() {
+        return null;
+    }
+
+    /**
      * Turns this node object into a row. The version field is treated different, it is not included with the standard properties,
      * but only as separate value.
      *

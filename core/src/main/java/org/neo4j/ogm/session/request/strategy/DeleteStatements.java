@@ -39,11 +39,13 @@ public interface DeleteStatements {
     CypherQuery delete(Long id);
 
     /**
-     * Construct a query to delete a single object with given id, check for object's version
+     * Construct a query to delete a single object with given id. As ids are reused by the database, the query makes sure
+     * that the id still belongs to something matching the object. If the object has a version, it is checked, too.
+     * The query returns the id if and only if something has been deleted.
      *
-     * @param id  the id of the object
-     * @param object object
-     * @param classInfo
+     * @param id        the id of the object
+     * @param object    object
+     * @param classInfo the class info of the object
      *
      * @return a {@link CypherQuery}
      */

@@ -48,19 +48,51 @@ public class RelationshipDeleteStatements implements DeleteStatements {
 
     @Override
     public CypherQuery delete(Long id, Object object, ClassInfo classInfo) {
+        return delete(id, object, classInfo, classInfo.neo4jName(), null, null);
+    }
+
+    /**
+     * Same as {@link #delete(Long, Object, ClassInfo)}, but checks the nodes of the relationship as well.
+     *
+     * @param id               the id of the relationship
+     * @param object           the relationship entity
+     * @param classInfo        the class info of the relationship entity
+     * @param relationshipType the type of the relationship
+     * @param startNodeId      the native id of the start node, nodes won't be checked if any of them is null
+     * @param endNodeId        the native id of the end node
+     * @return a {@link CypherQuery}
+     */
+    public CypherQuery delete(Long id, Object object, ClassInfo classInfo, String relationshipType, Long startNodeId,
+        Long endNodeId) {
+
+        Map<String, Object> params = new HashMap<>();
+        params.put("id", id);
+        params.put("relType", relationshipType);
+        String condition = "ID(r0) = $id AND type(r0) = $relType";
+        if (startNodeId != null && endNodeId != null) {
+            // Direction is ignored, undirected relationships might have been traversed from either side
+            params.put("startNodeId", startNodeId);
+            params.put("endNodeId", endNodeId);
+            condition += " AND [ID(startNode(r0)), ID(endNode(r0))] "
+                + "IN [[$startNodeId, $endNodeId], [$endNodeId, $startNodeId]]";
+        }
+
+        if (!classInfo.hasVersionField()) {
+            return new DefaultRowModelRequest(
+                "MATCH ()-[r0]->() WHERE " + condition + " DELETE r0 RETURN DISTINCT ID(r0) AS id", params);
+        }
+
         FieldInfo versionField = classInfo.getVersionField();
         Long version = (Long) versionField.read(object);
         OptimisticLockingConfig optimisticLockingConfig = new OptimisticLockingConfig(1,
             classInfo.staticLabels().toArray(new String[] {}), versionField.property(),
             Optional.ofNullable(classInfo.primaryIndexField()).map(FieldInfo::propertyName).orElse(null));
 
-        Map<String, Object> params = new HashMap<>();
-        params.put("id", id);
         params.put("version", version);
         params.put("type", "rel");
 
         return new DefaultRowModelRequest("MATCH (n)-[r0]->() "
-            + "  WHERE ID(r0) = $id AND r0.`" + versionField.property() + "` = $version "
+            + "  WHERE " + condition + " AND r0.`" + versionField.property() + "` = $version "
             + "SET "
             + " r0.`" + versionField.property() + "` = r0.`" + versionField.property() + "` + 1 "
             + "WITH r0 "

@@ -423,6 +423,10 @@ It must not be a primitive type because then an object in a transient state cann
 ====
 ***Do not*** rely on this ID for long running applications.
 Neo4j will reuse deleted node ID's. It is recommended users come up with their own unique identifier for their domain objects (or use a UUID).
+
+Saving an object graph that still contains entities whose nodes or relationships have been deleted in the meantime fails with a `StaleEntityException`.
+Deleting such an entity does nothing apart from logging a warning.
+Neo4j-OGM can detect a reused ID of a node only if the labels don't match the entity: If the ID has been assigned to another node of the same type, that node will be updated or deleted.
 ====
 
 An entity can be looked up by this either type of id by using `Session.load(Class<T>, ID)` and `Session.loadAll(Class<T>, Collection<ID>)` methods.

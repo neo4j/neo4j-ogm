@@ -22,6 +22,7 @@ import static org.neo4j.ogm.session.request.strategy.impl.NodeQueryStatements.*;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +42,7 @@ import org.neo4j.ogm.cypher.compiler.NodeBuilder;
 import org.neo4j.ogm.cypher.compiler.PropertyContainerBuilder;
 import org.neo4j.ogm.cypher.compiler.RelationshipBuilder;
 import org.neo4j.ogm.exception.core.InvalidRelationshipTargetException;
+import org.neo4j.ogm.exception.StaleEntityException;
 import org.neo4j.ogm.exception.core.MappingException;
 import org.neo4j.ogm.metadata.AnnotationInfo;
 import org.neo4j.ogm.metadata.ClassInfo;
@@ -67,6 +69,10 @@ public class EntityGraphMapper implements EntityMapper {
     private final MetaData metaData;
     private final MappingContext mappingContext;
     private final Compiler compiler;
+    /**
+     * The first relationship entity visited for a given id.
+     */
+    private final Map<Long, Object> visitedRelationshipEntities = new HashMap<>();
     /**
      * This tracks the current depth of mapping. While the session uses "depth" as external language, the
      * compiler context uses horizon. This here is the current depth of the mapping: 0 being the entrance at {@link #map(Object, int)},
@@ -165,6 +171,8 @@ public class EntityGraphMapper implements EntityMapper {
 
                 // 2. update the fact of the relationship in the compile context
                 updateRelationship(compiler.context(), startNodeBuilder, endNodeBuilder, relationshipBuilder, relNodes);
+            } else {
+                assertSameRelationship(mappingContext.nativeId(entity), entity);
             }
         } else { // not an RE, simply map the entity
             mapEntity(entity, horizon);
@@ -346,7 +354,7 @@ public class EntityGraphMapper implements EntityMapper {
             context.registerNewObject(id, entity);
         } else {
             nodeBuilder = compiler.existingNode(id);
-            nodeBuilder.addLabels(labels).setPrimaryIndex(primaryIndex);
+            nodeBuilder.addLabels(labels).setTypeLabel(classInfo.neo4jName()).setPrimaryIndex(primaryIndex);
 
             this.mappingContext.getSnapshotOf(entity).ifPresent(snapshot ->
                 nodeBuilder
@@ -526,6 +534,7 @@ public class EntityGraphMapper implements EntityMapper {
                         horizon, relNodes.sourceType, relNodes.targetType);
                 } else {
                     LOGGER.debug("RE already visited {}: ", relNodes.target);
+                    assertSameRelationship(reIdentity, relNodes.target);
                 }
             } else {
                 LOGGER.debug("mapping related entity");
@@ -573,6 +582,9 @@ public class EntityGraphMapper implements EntityMapper {
                 }
             } else {
                 relationshipBuilder = cypherBuilder.existingRelationship(relId, directedRelationship.direction(), directedRelationship.type(), mappingContext.isDirty(entity));
+                ClassInfo classInfo = metaData.classInfo(entity);
+                relationshipBuilder.relate(mappingContext.nativeId(getStartEntity(classInfo, entity)),
+                    mappingContext.nativeId(getTargetEntity(classInfo, entity)));
 
                 this.mappingContext.getSnapshotOf(entity).ifPresent(snapshot ->
                     relationshipBuilder
@@ -710,11 +722,38 @@ public class EntityGraphMapper implements EntityMapper {
         }
     }
 
+    /**
+     * Only the first relationship entity visited for a given id will be saved. Different instances are fine as long as they
+     * represent the same relationship. Otherwise, at least one of them is stale and its content would be silently lost.
+     */
+    private void assertSameRelationship(Long id, Object relationshipEntity) {
+
+        Object visitedEntity = visitedRelationshipEntities.get(id);
+        if (visitedEntity == null || visitedEntity == relationshipEntity) {
+            return;
+        }
+
+        ClassInfo visitedInfo = metaData.classInfo(visitedEntity);
+        ClassInfo info = metaData.classInfo(relationshipEntity);
+        boolean sameType = EntityUtils.areRelated(visitedEntity.getClass(), relationshipEntity.getClass())
+            || visitedInfo.neo4jName().equals(info.neo4jName());
+        if (!(sameType
+            && mappingContext.nativeId(getStartEntity(visitedInfo, visitedEntity))
+            .equals(mappingContext.nativeId(getStartEntity(info, relationshipEntity)))
+            && mappingContext.nativeId(getTargetEntity(visitedInfo, visitedEntity))
+            .equals(mappingContext.nativeId(getTargetEntity(info, relationshipEntity))))) {
+            throw new StaleEntityException("Different relationship entities of type " + visitedInfo.name() + " and "
+                + info.name() + " share the id " + id + ". At least one of them represents a relationship that does not "
+                + "exist anymore. Please reload the entities or remove the stale ones from the object graph.");
+        }
+    }
+
     private void updateRelationshipEntity(CompileContext context, Object relationshipEntity,
         RelationshipBuilder relationshipBuilder, ClassInfo relEntityClassInfo) {
 
         Long reIdentity = mappingContext.nativeId(relationshipEntity);
         context.visitRelationshipEntity(reIdentity);
+        visitedRelationshipEntities.putIfAbsent(reIdentity, relationshipEntity);
 
         AnnotationInfo annotation = relEntityClassInfo.annotationsInfo().get(RelationshipEntity.class);
         if (relationshipBuilder.type() == null) {

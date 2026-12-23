@@ -20,7 +20,10 @@ package org.neo4j.ogm.cypher.compiler.builders.statement;
 
 import static java.util.stream.Collectors.*;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -58,7 +61,10 @@ public class ExistingNodeStatementBuilder implements CypherStatementBuilder {
             Node firstNode = existingNodes.iterator().next();
 
             queryBuilder
-                .append("UNWIND $rows as row MATCH (n) WHERE ID(n)=row.nodeId ");
+                .append("UNWIND $rows as row MATCH (n) WHERE ID(n)=row.nodeId ")
+                // Neo4j reuses the ids of deleted nodes, so the id alone does not guarantee that this is still the same node.
+                // Not all labels of the entity are required, as nodes might have been loaded via a super type's label only.
+                .append("AND (row.nodeLabel IN labels(n) OR all(label IN labels(n) WHERE label IN $labels)) ");
 
             if (firstNode.hasVersionProperty()) {
                 queryBuilder.append(OptimisticLockingUtils.getFragmentForExistingNodesAndRelationships(firstNode, "n"));
@@ -77,8 +83,11 @@ public class ExistingNodeStatementBuilder implements CypherStatementBuilder {
             }
 
             queryBuilder.append(" SET n += row.props RETURN row.nodeId as ref, ID(n) as id, $type as type");
-            List<Map<?, ?>> rows = existingNodes.stream().map(node -> node.toRow("nodeId")).collect(toList());
+            List<Map<?, ?>> rows = existingNodes.stream().map(ExistingNodeStatementBuilder::toRow).collect(toList());
+            Set<String> knownLabels = new LinkedHashSet<>(Arrays.asList(firstNode.getLabels()));
+            knownLabels.addAll(previousDynamicLabels);
             parameters.put("type", "node");
+            parameters.put("labels", new ArrayList<>(knownLabels));
             parameters.put("rows", rows);
 
             if (firstNode.hasVersionProperty()) {
@@ -89,5 +98,11 @@ public class ExistingNodeStatementBuilder implements CypherStatementBuilder {
         }
 
         return statementFactory.statement(queryBuilder.toString(), parameters);
+    }
+
+    private static Map<String, Object> toRow(Node node) {
+        Map<String, Object> row = node.toRow("nodeId");
+        row.put("nodeLabel", node.getTypeLabel());
+        return row;
     }
 }

@@ -154,7 +154,7 @@ public class CompilerTest {
         compiler.useStatementFactory(new RowStatementFactory());
         assertThat(compiler.createNodesStatements()).isEmpty();
         assertThat(compiler.updateNodesStatements()).extracting(Statement::getStatement).containsOnly(
-            "UNWIND $rows as row MATCH (n) WHERE ID(n)=row.nodeId SET n:`DomainObject`:`Student` SET n += row.props RETURN row.nodeId as ref, ID(n) as id, $type as type"
+            "UNWIND $rows as row MATCH (n) WHERE ID(n)=row.nodeId AND (row.nodeLabel IN labels(n) OR all(label IN labels(n) WHERE label IN $labels)) SET n:`DomainObject`:`Student` SET n += row.props RETURN row.nodeId as ref, ID(n) as id, $type as type"
         );
     }
 
@@ -741,7 +741,7 @@ public class CompilerTest {
         assertThat(statements).isEmpty();
         statements = compiler.updateRelationshipStatements();
         assertThat(statements).extracting(Statement::getStatement).containsOnly(
-            "UNWIND $rows AS row MATCH ()-[r]->() WHERE ID(r) = row.relId SET r += row.props RETURN ID(r) as ref, ID(r) as id, $type as type"
+            "UNWIND $rows AS row MATCH ()-[r]->() WHERE ID(r) = row.relId AND type(r) = row.relType AND [ID(startNode(r)), ID(endNode(r))] IN [[row.startNodeId, row.endNodeId], [row.endNodeId, row.startNodeId]] SET r += row.props RETURN ID(r) as ref, ID(r) as id, $type as type"
         );
         assertThat((List) statements.get(0).getParameters().get("rows")).hasSize(1);
     }

@@ -42,6 +42,7 @@ import org.neo4j.ogm.model.Property;
 public class NodeModel extends AbstractPropertyContainer implements Node {
 
     private final Long id;
+    private String typeLabel;
     private Property<String, Long> version;
     private String[] labels;
     private List<Property<String, Object>> properties = new ArrayList<>();
@@ -90,6 +91,15 @@ public class NodeModel extends AbstractPropertyContainer implements Node {
     @Override
     public Long getId() {
         return id;
+    }
+
+    @Override
+    public String getTypeLabel() {
+        return typeLabel;
+    }
+
+    public void setTypeLabel(String typeLabel) {
+        this.typeLabel = typeLabel;
     }
 
     @Override
